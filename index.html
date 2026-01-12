@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Square Dash</title>
+    <style>
+        :root {
+            --neon-blue: #00f3ff;
+            --neon-pink: #ff007f;
+            --bg-dark: #0a0a12;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-dark);
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            touch-action: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 500px;
+            height: 100%;
+            max-height: 800px;
+            background: linear-gradient(to bottom, #111, #050505);
+            box-shadow: 0 0 50px rgba(0, 243, 255, 0.2);
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 24px;
+            font-weight: bold;
+            color: var(--neon-blue);
+            text-shadow: 0 0 10px var(--neon-blue);
+        }
+
+        #menu, #game-over {
+            pointer-events: auto;
+            background: rgba(10, 10, 18, 0.9);
+            padding: 30px;
+            border-radius: 20px;
+            border: 2px solid var(--neon-blue);
+            text-align: center;
+            display: none;
+        }
+
+        #menu { display: block; }
+
+        h1 {
+            color: var(--neon-pink);
+            text-shadow: 0 0 20px var(--neon-pink);
+            margin-bottom: 10px;
+        }
+
+        p { margin-bottom: 20px; opacity: 0.8; }
+
+        button {
+            padding: 12px 30px;
+            font-size: 18px;
+            background: transparent;
+            color: var(--neon-blue);
+            border: 2px solid var(--neon-blue);
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: var(--neon-blue);
+            color: black;
+            box-shadow: 0 0 20px var(--neon-blue);
+        }
+
+        .controls-hint {
+            position: absolute;
+            bottom: 30px;
+            font-size: 14px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="ui-layer">
+            <div id="score-display" class="hud" style="display:none">SKOR: 0</div>
+            
+            <!-- Main Menu -->
+            <div id="menu">
+                <h1>NEON DASH</h1>
+                <p>Hindari rintangan pink!</p>
+                <button onclick="startGame()">MULAI MAIN</button>
+            </div>
+
+            <!-- Game Over Screen -->
+            <div id="game-over">
+                <h1>GAME OVER</h1>
+                <p id="final-score">Skor Kamu: 0</p>
+                <button onclick="startGame()">COBA LAGI</button>
+            </div>
+
+            <div class="controls-hint" id="hint">Geser/Gunakan Panah untuk Bergerak</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const menu = document.getElementById('menu');
+        const gameOverScreen = document.getElementById('game-over');
+        const scoreDisplay = document.getElementById('score-display');
+        const finalScoreText = document.getElementById('final-score');
+
+        let animationId;
+        let gameActive = false;
+        let score = 0;
+        let speedMultiplier = 1;
+        
+        // Player object
+        const player = {
+            x: 0,
+            y: 0,
+            size: 30,
+            color: '#00f3ff',
+            targetX: 0
+        };
+
+        let obstacles = [];
+
+        // Inisialisasi Ukuran Canvas
+        function resize() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+            player.x = canvas.width / 2 - player.size / 2;
+            player.y = canvas.height - 100;
+            player.targetX = player.x;
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Input Controls
+        window.addEventListener('keydown', (e) => {
+            if (!gameActive) return;
+            if (e.key === 'ArrowLeft') player.targetX -= 40;
+            if (e.key === 'ArrowRight') player.targetX += 40;
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (!gameActive) return;
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            player.targetX = touch.clientX - rect.left - player.size / 2;
+        }, { passive: false });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!gameActive) return;
+            const rect = canvas.getBoundingClientRect();
+            player.targetX = e.clientX - rect.left - player.size / 2;
+        });
+
+        function createObstacle() {
+            const size = Math.random() * (60 - 20) + 20;
+            obstacles.push({
+                x: Math.random() * (canvas.width - size),
+                y: -size,
+                size: size,
+                speed: (Math.random() * 3 + 2) * speedMultiplier
+            });
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            // Smooth player movement
+            player.x += (player.targetX - player.x) * 0.2;
+            
+            // Batasan layar
+            if (player.x < 0) player.x = 0;
+            if (player.x > canvas.width - player.size) player.x = canvas.width - player.size;
+
+            // Update obstacles
+            if (Math.random() < 0.02 * speedMultiplier) createObstacle();
+
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obs = obstacles[i];
+                obs.y += obs.speed;
+
+                // Collision detection
+                if (
+                    player.x < obs.x + obs.size &&
+                    player.x + player.size > obs.x &&
+                    player.y < obs.y + obs.size &&
+                    player.y + player.size > obs.y
+                ) {
+                    endGame();
+                }
+
+                // Score and remove off-screen
+                if (obs.y > canvas.height) {
+                    obstacles.splice(i, 1);
+                    score += 10;
+                    scoreDisplay.innerText = `SKOR: ${score}`;
+                    
+                    // Difficulty progression
+                    speedMultiplier += 0.005;
+                }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw obstacles
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ff007f';
+            ctx.fillStyle = '#ff007f';
+            obstacles.forEach(obs => {
+                ctx.fillRect(obs.x, obs.y, obs.size, obs.size);
+            });
+
+            // Draw player
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = '#00f3ff';
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.size, player.size);
+            
+            ctx.shadowBlur = 0;
+
+            if (gameActive) {
+                animationId = requestAnimationFrame(() => {
+                    update();
+                    draw();
+                });
+            }
+        }
+
+        function startGame() {
+            gameActive = true;
+            score = 0;
+            speedMultiplier = 1;
+            obstacles = [];
+            scoreDisplay.innerText = `SKOR: 0`;
+            scoreDisplay.style.display = 'block';
+            menu.style.display = 'none';
+            gameOverScreen.style.display = 'none';
+            resize();
+            draw();
+        }
+
+        function endGame() {
+            gameActive = false;
+            cancelAnimationFrame(animationId);
+            finalScoreText.innerText = `Skor Kamu: ${score}`;
+            gameOverScreen.style.display = 'block';
+            scoreDisplay.style.display = 'none';
+        }
+    </script>
+</body>
+</html>) {
+        ctx.fillStyle = '#ffdbac';
+        ctx.fillRect(x, y, 15, 15);
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 5, y + 15, 25, 20);
+        ctx.fillStyle = '#333';
+        ctx.fillRect(x, y - 5, 15, 5);
+        ctx.fillRect(x + 3, y + 5, 2, 2);
+        ctx.fillRect(x + 10, y + 5, 2, 2);
+        ctx.fillRect(x + 4, y + 10, 7, 2);
+    }
+
+    function spawnObstacle() {
+        if (distanceToFinish < 100) return;
+        const lanes = [40, 120, 200, 280];
+        const count = Math.random() > 0.4 ? 2 : 1;
+        let usedLanes = [];
+        for(let i = 0; i < count; i++) {
+            let laneIndex = Math.floor(Math.random() * lanes.length);
+            if (!usedLanes.includes(laneIndex)) {
+                obstacles.push({
+                    x: lanes[laneIndex] + 5,
+                    y: -100,
+                    width: 70,
+                    height: 40
+                });
+                usedLanes.push(laneIndex);
+            }
+        }
+    }
+
+    function update() {
+        if (!gameActive) return;
+        roadOffset += speed;
+        if (roadOffset > 40) roadOffset = 0;
+        player.x += (player.targetX - player.x) * 0.2;
+
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            obstacles[i].y += speed;
+            if (
+                player.x < obstacles[i].x + obstacles[i].width &&
+                player.x + player.width > obstacles[i].x &&
+                player.y < obstacles[i].y + obstacles[i].height &&
+                player.y + player.height > obstacles[i].y
+            ) {
+                lastCrashDistance = distanceToFinish;
+                endGame(false);
+            }
+            if (obstacles[i].y > canvas.height) obstacles.splice(i, 1);
+        }
+
+        frameCount++;
+        if (frameCount % 40 === 0) spawnObstacle();
+        distanceToFinish -= 0.5;
+        speed += 0.001;
+        
+        document.getElementById('distance').innerText = `JARAK: ${Math.max(0, Math.floor(distanceToFinish))}m`;
+        if (distanceToFinish <= 0) endGame(true);
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#333';
+        ctx.fillRect(40, 0, 320, canvas.height);
+        ctx.fillStyle = '#2d5a27';
+        ctx.fillRect(0, 0, 40, canvas.height);
+        ctx.fillRect(360, 0, 40, canvas.height);
+        ctx.strokeStyle = '#fff';
+        ctx.setLineDash([20, 20]);
+        ctx.lineDashOffset = -roadOffset;
+        ctx.lineWidth = 2;
+        for(let i = 1; i < 4; i++) {
+            ctx.beginPath();
+            ctx.moveTo(40 + (i * 80), 0);
+            ctx.lineTo(40 + (i * 80), canvas.height);
+            ctx.stroke();
+        }
+
+        drawSchool();
+        obstacles.forEach(drawObstacle);
+        drawPixelCar(player.x, player.y, '#e63946');
+        
+        requestAnimationFrame(() => {
+            update();
+            draw();
+        });
+    }
+
+    function startGame() {
+        gameActive = true;
+        distanceToFinish = 1000;
+        speed = 7;
+        obstacles = [];
+        frameCount = 0;
+        player.x = 180;
+        player.targetX = 180;
+        document.getElementById('ai-crash-report').innerText = "";
+        document.querySelectorAll('.message-box').forEach(el => el.style.display = 'none');
+    }
+
+    async function endGame(win) {
+        gameActive = false;
+        if (win) {
+            document.getElementById('win-screen').style.display = 'block';
+            const msg = await callGemini("Pemain berhasil sampai ke sekolah! Berikan ucapan selamat singkat dari murid-murid pixel.");
+            document.getElementById('ai-win-msg').innerText = msg;
+        } else {
+            document.getElementById('game-over').style.display = 'block';
+        }
+    }
+
+    draw();
+</script>
+
+</body>
+</html>       async function getEpicNarration() {
+            aiText.innerHTML = "Menyusun sejarah<span class='loading-dots'></span>";
+            const res = await callGemini(`Saya mati dengan skor ${score}. Ceritakan detik-detik kematian uler ini dengan gaya bahasa drama kolosal atau berita heboh. Maks 30 kata.`, "Kamu adalah narator dramatis.");
+            if (res) aiText.innerText = res;
+        }
+
+        async function startLiveCommentary() {
+            if (!isRunning) return;
+            const res = await callGemini(`Skor: ${score}. Berikan 1 ejekan/semangat super singkat (3 kata).`, "Kamu adalah komentator uler.");
+            if (res) liveAiComment.innerText = res.replace(/"/g, '');
+            if (isRunning) setTimeout(startLiveCommentary, 15000);
+        }
+
+        async function getAIRank() {
+            const res = await callGemini(`Skor ${score}. Berikan gelar lucu (2 kata).`, "Pemberi gelar.");
+            if (res) aiRank.innerText = `GELAR: ${res.replace(/"/g, '')}`;
+        }
+
+        async function changeMoodWithAI() {
+            const mood = document.getElementById('mood-input').value || "Retro";
+            const res = await callGemini(`Mood: ${mood}. Berikan JSON: {"bg": "#hex", "fg": "#hex"}.`, "Hasilkan warna LCD kontras.", true);
+            if (res) {
+                const colors = JSON.parse(res);
+                document.documentElement.style.setProperty('--nokia-green', colors.bg);
+                document.documentElement.style.setProperty('--nokia-dark', colors.fg);
+            }
+        }
+    </script>
+</body>
+</html>
